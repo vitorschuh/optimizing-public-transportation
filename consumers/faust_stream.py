@@ -27,6 +27,10 @@ class Station(faust.Record):
     green: bool
 
 
+class StationEnvelope(faust.Record):
+    payload: Station
+
+
 # Faust will produce records to Kafka in this format
 class TransformedStation(faust.Record):
     station_id: int
@@ -36,7 +40,7 @@ class TransformedStation(faust.Record):
 
 
 app = faust.App("stations-stream", broker="kafka://localhost:9092", store="memory://")
-topic = app.topic(_FAUST_IO_TOPICS["input"], value_type=Station)
+topic = app.topic(_FAUST_IO_TOPICS["input"], value_type=StationEnvelope)
 out_topic = app.topic(_FAUST_IO_TOPICS["output"], partitions=1)
 
 table = app.Table(
@@ -49,7 +53,8 @@ table = app.Table(
 
 @app.agent(topic)
 async def station_event(stations):
-    async for station in stations:
+    async for envelope in stations:
+        station = envelope.payload
         line_color = None
         if station.red:
             line_color = "red"
