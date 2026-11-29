@@ -26,6 +26,8 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
     depends_on:
     - "zookeeper"
 
@@ -130,8 +132,8 @@ services:
     ports:
     - "5432:5432"
     environment:
-      POSTGRES_USER: "cta_admin"
-      POSTGRES_PASSWORD: "chicago"
+      POSTGRES_USER: ${POSTGRES_CONNECTION_USER} 
+      POSTGRES_PASSWORD: ${POSTGRES_CONNECTION_PASSWORD}
       POSTGRES_DB: "cta"
     volumes:
     - ./producers/data/cta_stations.csv:/tmp/cta_stations.csv
