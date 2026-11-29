@@ -32,7 +32,7 @@ class Weather(Producer):
     def __init__(self, month):
 
         super().__init__(
-            "org.chicago.cta.weather",  # following the convention of org.{city}.{agency}.{topic}
+            "org.chicago.cta.weather.v1",  # following the convention of org.{city}.{agency}.{topic}
             num_partitions=1,
             num_replicas=1,
             key_schema=Weather.key_schema,
