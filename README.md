@@ -2,9 +2,9 @@
 
 A streaming pipeline for the Chicago Transit Authority (CTA), built for the Udacity Data Streaming Nanodegree. A simulator produces train arrivals, turnstile entries and weather. Kafka moves the data around, Faust and KSQL reshape it, and a small web page shows the result.
 
-![Pipeline](images/pipeline.png)
+![Authored-Diagram](images/authored-diagram.png)
 
-## What you need
+## Requirements
 
 - Docker with Compose. The images are `linux/amd64`, so on Apple Silicon they run under emulation and print a platform warning. That is harmless.
 - Python 3.13
@@ -20,8 +20,6 @@ cd ../consumers && python3.13 -m venv env && env/bin/pip install -r requirements
 Then copy `.env.example` to `.env` at the repo root and fill in the Postgres user and password. Both `docker-compose.yaml` and `producers/connector.py` read from it.
 
 ## Running it
-
-The order matters: KSQL needs the turnstile topic to exist, and Faust needs the Connect topic.
 
 ```bash
 docker compose up -d                       # wait until 8081, 8082, 8083 and 8088 respond
