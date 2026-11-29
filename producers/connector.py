@@ -33,9 +33,9 @@ def configure_connector():
                 "config": {
                     "connector.class": "io.confluent.connect.jdbc.JdbcSourceConnector",
                     "key.converter": "org.apache.kafka.connect.json.JsonConverter",
-                    "key.converter.schemas.enable": "false",
+                    "key.converter.schemas.enable": "true",
                     "value.converter": "org.apache.kafka.connect.json.JsonConverter",
-                    "value.converter.schemas.enable": "false",
+                    "value.converter.schemas.enable": "true",
                     "batch.max.rows": "500",
                     "connection.url": "jdbc:postgresql://postgres:5432/cta",
                     "connection.user": os.environ["POSTGRES_CONNECTION_USER"],
