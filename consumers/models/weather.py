@@ -15,9 +15,17 @@ class Weather:
 
     def process_message(self, message):
         """Handles incoming weather data"""
-        logger.info("weather process_message is incomplete - skipping")
-        #
-        #
-        # TODO: Process incoming weather messages. Set the temperature and status.
-        #
-        #
+
+        try:
+            value = message.value()
+            self.temperature = value["temperature"]
+            self.status = value["status"]
+            logger.info(
+                "Weather updated: temperature=%s, status=%s",
+                self.temperature,
+                self.status,
+            )
+        except KeyError as e:
+            logger.error("Missing key in weather message: %s", e)
+        except Exception as e:
+            logger.error("Error processing weather message: %s", e)
