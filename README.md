@@ -1,233 +1,88 @@
-# Public Transit Status with Apache Kafka
+# Optimizing Public Transportation
 
-In this project, you will construct a streaming event pipeline around Apache Kafka and its ecosystem. Using public data from the [Chicago Transit Authority](https://www.transitchicago.com/data/) we will construct an event pipeline around Kafka that allows us to simulate and display the status of train lines in real time.
+A streaming pipeline for the Chicago Transit Authority (CTA), built for the Udacity Data Streaming Nanodegree. A simulator produces train arrivals, turnstile entries and weather. Kafka moves the data around, Faust and KSQL reshape it, and a small web page shows the result.
 
-When the project is complete, you will be able to monitor a website to watch trains move from station to station.
+![Authored-Diagram](images/authored-diagram.png)
 
-![Final User Interface](images/ui.png)
+## Requirements
 
+- Docker with Compose. The images are `linux/amd64`, so on Apple Silicon they run under emulation and print a platform warning. That is harmless.
+- Python 3.13
+- These ports free: 2181, 5432, 8081-8088, 9092
 
-## Prerequisites
+Each folder has its own virtualenv:
 
-The following are required to complete this project:
-
-* Docker
-* Python 3.7
-* Access to a computer with a minimum of 16gb+ RAM and a 4-core CPU to execute the simulation
-
-## Description
-
-The Chicago Transit Authority (CTA) has asked us to develop a dashboard displaying system status for its commuters. We have decided to use Kafka and ecosystem tools like REST Proxy and Kafka Connect to accomplish this task.
-
-Our architecture will look like so:
-
-![Project Architecture](images/diagram.png)
-
-### Step 1: Create Kafka Producers
-The first step in our plan is to configure the train stations to emit some of the events that we need. The CTA has placed a sensor on each side of every train station that can be programmed to take an action whenever a train arrives at the station.
-
-To accomplish this, you must complete the following tasks:
-
-1. Complete the code in `producers/models/producer.py`
-1. Define a `value` schema for the arrival event in `producers/models/schemas/arrival_value.json` with the following attributes
-	* `station_id`
-	* `train_id`
-	* `direction`
-	* `line`
-	* `train_status`
-	* `prev_station_id`
-	* `prev_direction`
-1. Complete the code in `producers/models/station.py` so that:
-	* A topic is created for each station in Kafka to track the arrival events
-	* The station emits an `arrival` event to Kafka whenever the `Station.run()` function is called.
-	* Ensure that events emitted to kafka are paired with the Avro `key` and `value` schemas
-1. Define a `value` schema for the turnstile event in `producers/models/schemas/turnstile_value.json` with the following attributes
-	* `station_id`
-	* `station_name`
-	* `line`
-1. Complete the code in `producers/models/turnstile.py` so that:
-	* A topic is created for each turnstile for each station in Kafka to track the turnstile events
-	* The station emits a `turnstile` event to Kafka whenever the `Turnstile.run()` function is called.
-	* Ensure that events emitted to kafka are paired with the Avro `key` and `value` schemas
-
-### Step 2: Configure Kafka REST Proxy Producer
-Our partners at the CTA have asked that we also send weather readings into Kafka from their weather hardware. Unfortunately, this hardware is old and we cannot use the Python Client Library due to hardware restrictions. Instead, we are going to use HTTP REST to send the data to Kafka from the hardware using Kafka's REST Proxy.
-
-To accomplish this, you must complete the following tasks:
-
-1. Define a `value` schema for the weather event in `producers/models/schemas/weather_value.json` with the following attributes
-	* `temperature`
-	* `status`
-1. Complete the code in `producers/models/weather.py` so that:
-	* A topic is created for weather events
-	* The weather model emits `weather` event to Kafka REST Proxy whenever the `Weather.run()` function is called.
-		* **NOTE**: When sending HTTP requests to Kafka REST Proxy, be careful to include the correct `Content-Type`. Pay close attention to the [examples in the documentation](https://docs.confluent.io/current/kafka-rest/api.html#post--topics-(string-topic_name)) for more information.
-	* Ensure that events emitted to REST Proxy are paired with the Avro `key` and `value` schemas
-
-### Step 3: Configure Kafka Connect
-Finally, we need to extract station information from our PostgreSQL database into Kafka. We've decided to use the [Kafka JDBC Source Connector](https://docs.confluent.io/current/connect/kafka-connect-jdbc/source-connector/index.html).
-
-To accomplish this, you must complete the following tasks:
-
-1. Complete the code and configuration in `producers/connectors.py`
-	* Please refer to the [Kafka Connect JDBC Source Connector Configuration Options](https://docs.confluent.io/current/connect/kafka-connect-jdbc/source-connector/source_config_options.html) for documentation on the options you must complete.
-	* You can run this file directly to test your connector, rather than running the entire simulation.
-	* Make sure to use the [Landoop Kafka Connect UI](http://localhost:8084) and [Landoop Kafka Topics UI](http://localhost:8085) to check the status and output of the Connector.
-	* To delete a misconfigured connector: `CURL -X DELETE localhost:8083/connectors/stations`
-
-### Step 4: Configure the Faust Stream Processor
-We will leverage Faust Stream Processing to transform the raw Stations table that we ingested from Kafka Connect. The raw format from the database has more data than we need, and the line color information is not conveniently configured. To remediate this, we're going to ingest data from our Kafka Connect topic, and transform the data.
-
-To accomplish this, you must complete the following tasks:
-
-1. Complete the code and configuration in `consumers/faust_stream.py
-
-#### Watch Out!
-
-You must run this Faust processing application with the following command:
-
-`faust -A faust_stream worker -l info`
-
-### Step 5: Configure the KSQL Table
-Next, we will use KSQL to aggregate turnstile data for each of our stations. Recall that when we produced turnstile data, we simply emitted an event, not a count. What would make this data more useful would be to summarize it by station so that downstream applications always have an up-to-date count
-
-To accomplish this, you must complete the following tasks:
-
-1. Complete the queries in `consumers/ksql.py`
-
-#### Tips
-
-* The KSQL CLI is the best place to build your queries. Try `ksql` in your workspace to enter the CLI.
-* You can run this file on its own simply by running `python ksql.py`
-* Made a mistake in table creation? `DROP TABLE <your_table>`. If the CLI asks you to terminate a running query, you can `TERMINATE <query_name>`
-
-
-### Step 6: Create Kafka Consumers
-With all of the data in Kafka, our final task is to consume the data in the web server that is going to serve the transit status pages to our commuters.
-
-To accomplish this, you must complete the following tasks:
-
-1. Complete the code in `consumers/consumer.py`
-1. Complete the code in `consumers/models/line.py`
-1. Complete the code in `consumers/models/weather.py`
-1. Complete the code in `consumers/models/station.py`
-
-### Documentation
-In addition to the course content you have already reviewed, you may find the following examples and documentation helpful in completing this assignment:
-
-* [Confluent Python Client Documentation](https://docs.confluent.io/current/clients/confluent-kafka-python/#)
-* [Confluent Python Client Usage and Examples](https://github.com/confluentinc/confluent-kafka-python#usage)
-* [REST Proxy API Reference](https://docs.confluent.io/current/kafka-rest/api.html#post--topics-(string-topic_name))
-* [Kafka Connect JDBC Source Connector Configuration Options](https://docs.confluent.io/current/connect/kafka-connect-jdbc/source-connector/source_config_options.html)
-
-## Directory Layout
-The project consists of two main directories, `producers` and `consumers`.
-
-The following directory layout indicates the files that the student is responsible for modifying by adding a `*` indicator. Instructions for what is required are present as comments in each file.
-
-```
-* - Indicates that the student must complete the code in this file
-
-├── consumers
-│   ├── consumer.py *
-│   ├── faust_stream.py *
-│   ├── ksql.py *
-│   ├── models
-│   │   ├── lines.py
-│   │   ├── line.py *
-│   │   ├── station.py *
-│   │   └── weather.py *
-│   ├── requirements.txt
-│   ├── server.py
-│   ├── topic_check.py
-│   └── templates
-│       └── status.html
-└── producers
-    ├── connector.py *
-    ├── models
-    │   ├── line.py
-    │   ├── producer.py *
-    │   ├── schemas
-    │   │   ├── arrival_key.json
-    │   │   ├── arrival_value.json *
-    │   │   ├── turnstile_key.json
-    │   │   ├── turnstile_value.json *
-    │   │   ├── weather_key.json
-    │   │   └── weather_value.json *
-    │   ├── station.py *
-    │   ├── train.py
-    │   ├── turnstile.py *
-    │   ├── turnstile_hardware.py
-    │   └── weather.py *
-    ├── requirements.txt
-    └── simulation.py
+```bash
+cd producers && python3.13 -m venv env && env/bin/pip install -r requirements.txt
+cd ../consumers && python3.13 -m venv env && env/bin/pip install -r requirements.txt
 ```
 
-## Running and Testing
+Then copy `.env.example` to `.env` at the repo root and fill in the Postgres user and password. Both `docker-compose.yaml` and `producers/connector.py` read from it.
 
-To run the simulation, you must first start up the Kafka ecosystem on their machine utilizing Docker Compose.
+## Running it
 
-```%> docker-compose up```
+```bash
+docker compose up -d                       # wait until 8081, 8082, 8083 and 8088 respond
+cd producers && env/bin/python connector.py
+cd producers && env/bin/python simulation.py            # leave it running
+cd consumers && env/bin/python ksql.py                  # once the turnstile topic exists
+cd consumers && env/bin/faust -A faust_stream worker -l info   # leave it running
+cd consumers && env/bin/python server.py                # then open http://localhost:8888
+```
 
-Docker compose will take a 3-5 minutes to start, depending on your hardware. Please be patient and wait for the docker-compose logs to slow down or stop before beginning the simulation.
+Kafka has no volume here, so `docker compose down` throws away every topic, schema and the connector. To start completely fresh, run `docker compose down -v`, delete `consumers/stations-stream-data`, and go through the steps again.
 
-Once docker-compose is ready, the following services will be available:
+### Topics
 
-| Service | Host URL | Docker URL | Username | Password |
-| --- | --- | --- | --- | --- |
-| Public Transit Status | [http://localhost:8888](http://localhost:8888) | n/a | ||
-| Landoop Kafka Connect UI | [http://localhost:8084](http://localhost:8084) | http://connect-ui:8084 |
-| Landoop Kafka Topics UI | [http://localhost:8085](http://localhost:8085) | http://topics-ui:8085 |
-| Landoop Schema Registry UI | [http://localhost:8086](http://localhost:8086) | http://schema-registry-ui:8086 |
-| Kafka | PLAINTEXT://localhost:9092,PLAINTEXT://localhost:9093,PLAINTEXT://localhost:9094 | PLAINTEXT://kafka0:9092,PLAINTEXT://kafka1:9093,PLAINTEXT://kafka2:9094 |
-| REST Proxy | [http://localhost:8082](http://localhost:8082/) | http://rest-proxy:8082/ |
-| Schema Registry | [http://localhost:8081](http://localhost:8081/ ) | http://schema-registry:8081/ |
-| Kafka Connect | [http://localhost:8083](http://localhost:8083) | http://kafka-connect:8083 |
-| KSQL | [http://localhost:8088](http://localhost:8088) | http://ksql:8088 |
-| PostgreSQL | `jdbc:postgresql://localhost:5432/cta` | `jdbc:postgresql://postgres:5432/cta` | `cta_admin` | `chicago` |
+| Topic | Written by | Format |
+|---|---|---|
+| `org.chicago.cta.station.arrivals.<station>` | simulation | Avro |
+| `org.chicago.cta.turnstile.entries.v1` | simulation | Avro |
+| `org.chicago.cta.weather.v1` | REST Proxy | Avro |
+| `org.chicago.cta.connect.stations` | Kafka Connect | JSON with embedded schema |
+| `org.chicago.cta.stations.table.v1` | Faust | JSON |
+| `TURNSTILE_SUMMARY` | KSQL | JSON |
 
-Note that to access these services from your own machine, you will always use the `Host URL` column.
+## What changed along the way
 
-When configuring services that run within Docker Compose, like **Kafka Connect you must use the Docker URL**. When you configure the JDBC Source Kafka Connector, for example, you will want to use the value from the `Docker URL` column.
+**Setup**
+- Bumped dependencies so everything runs on Python 3.13: `confluent-kafka` 1.1.0 to 2.16.2, `pandas` 0.24.2 to 3.1.1, `requests` 2.22.0 to 2.34.2, `tornado` 6.0.3 to 6.6.1.
+- Moved the KSQL image from `cp-ksql-server:5.2.2` to `cp-ksqldb-server:5.5.0` and dropped the obsolete `version` key from the compose file.
+- Took the Postgres credentials out of the code and the compose file and into `.env`.
+- Set the transaction log replication factor and min ISR to 1 on `kafka0`. With a single broker, KSQL statements time out without that.
 
-### Running the Simulation
+**Step 1: Producers**
+- Topics are created only if they are missing (1 partition, 1 replica).
+- The turnstile sends one message per entry, because KSQL counts messages, and all stations share one topic.
+- The turnstile key is now a unique string instead of a `long` (details in the rubric notes).
 
-There are two pieces to the simulation, the `producer` and `consumer`. As you develop each piece of the code, it is recommended that you only run one piece of the project at a time.
+**Step 2: Weather through the REST Proxy**
+- Posts to `/topics/<topic>` with the Avro v2 content type, sending the key and value schemas as JSON strings so they get registered.
 
-However, when you are ready to verify the end-to-end system prior to submission, it is critical that you open a terminal window for each piece and run them at the same time. **If you do not run both the producer and consumer at the same time you will not be able to successfully complete the project**.
+**Step 3: Kafka Connect**
+- JDBC source on the `stations` table in `incrementing` mode on `stop_id`, polling every 10 minutes since the table never changes.
+- The topic prefix avoids starting with `org.chicago.cta.station`, which `lines.py` uses to recognize arrivals.
+- Key and value use `JsonConverter` with the schema embedded in each message.
 
-#### To run the `producer`:
+**Step 4: Faust**
+- Replaced `faust==1.7.4`, which does not install on Python 3.13, with `faust-streaming==0.15.5`.
+- Reads the Connect envelope (`{"schema": ..., "payload": ...}`) and writes a `TransformedStation` with the line color.
 
-1. `cd producers`
-2. `virtualenv venv`
-3. `. venv/bin/activate`
-4. `pip install -r requirements.txt`
-5. `python simulation.py`
+**Step 5: KSQL**
+- `TURNSTILE` (Avro) over the turnstile topic, and `TURNSTILE_SUMMARY` (JSON) with the count per `station_id`.
 
-Once the simulation is running, you may hit `Ctrl+C` at any time to exit.
+**Step 6: Consumers**
+- Avro topics use `AvroConsumer`, the two JSON topics use a plain `Consumer`.
+- Everything reads from the beginning of the topic, and the arrivals regex picks up topics created after startup.
+- A message that fails to deserialize is logged and skipped instead of stopping the consumer.
 
-#### To run the Faust Stream Processing Application:
-1. `cd consumers`
-2. `virtualenv venv`
-3. `. venv/bin/activate`
-4. `pip install -r requirements.txt`
-5. `faust -A faust_stream worker -l info`
+## Rubric notes
 
+A few places where the project is open to a different reading of the rubric, and why it ended up the way it is.
 
-#### To run the KSQL Creation Script:
-1. `cd consumers`
-2. `virtualenv venv`
-3. `. venv/bin/activate`
-4. `pip install -r requirements.txt`
-5. `python ksql.py`
-
-#### To run the `consumer`:
-
-** NOTE **: Do not run the consumer until you have reached Step 6!
-1. `cd consumers`
-2. `virtualenv venv`
-3. `. venv/bin/activate`
-4. `pip install -r requirements.txt`
-5. `python server.py`
-
-Once the server is running, you may hit `Ctrl+C` at any time to exit.
+1. **Kafka Connect and the Schema Registry.** The rubric asks for JSON on both key and value, and also for the stations key and value schemas to show up in the Schema Registry. `JsonConverter` never writes to the Registry, so both cannot be true at once. The project keeps JSON with the schema embedded in each message, and there are no `stations` subjects in the Registry. On top of that, the JDBC source emits a `null` key, so there would be no key schema to register anyway.
+2. **One turnstile topic.** The rubric talks about turnstiles "for each of those stations". KSQL 5.5 builds a table from a single topic, so every station writes to `org.chicago.cta.turnstile.entries.v1`, and each message carries `station_id`, `station_name` and `line`.
+3. **String key on the turnstile.** KSQL 5.5 reads Kafka keys as strings. A binary Avro `long` key does not survive that, and many distinct keys collapse into one: the `TURNSTILE` table kept 1,450 distinct keys out of 3,400 messages. A unique ASCII key gives one row per message, and the `TURNSTILE_SUMMARY` total matches the topic. The rubric only checks value schemas, so this does not affect it.
+4. **Topic names.** Everything follows `org.chicago.cta.<domain>.<name>.v1`, except the arrivals topics (no version suffix) and `TURNSTILE_SUMMARY`, whose name is fixed by the KSQL and consumer code.
+5. **Topics created by hand.** The producer topics and the weather topic are created explicitly. The Connect stations topic is still auto-created by Kafka Connect.
+6. **Rows on the status page.** The page lists 94 stations (33 red, 33 blue, 28 green), which matches `cta_stations.csv`. A station served by two lines shows up under each one.
