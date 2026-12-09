@@ -2,9 +2,9 @@
 
 A streaming pipeline for the Chicago Transit Authority (CTA), built for the Udacity Data Streaming Nanodegree. A simulator produces train arrivals, turnstile entries and weather. Kafka moves the data around, Faust and KSQL reshape it, and a small web page shows the result.
 
-![Authored-Diagram](images/authored-diagram.png)
+![Pipeline](images/authored-diagram.png)
 
-## Requirements
+## What you need
 
 - Docker with Compose. The images are `linux/amd64`, so on Apple Silicon they run under emulation and print a platform warning. That is harmless.
 - Python 3.13
@@ -20,6 +20,8 @@ cd ../consumers && python3.13 -m venv env && env/bin/pip install -r requirements
 Then copy `.env.example` to `.env` at the repo root and fill in the Postgres user and password. Both `docker-compose.yaml` and `producers/connector.py` read from it.
 
 ## Running it
+
+The order matters: KSQL needs the turnstile topic to exist, and Faust needs the Connect topic.
 
 ```bash
 docker compose up -d                       # wait until 8081, 8082, 8083 and 8088 respond
@@ -42,6 +44,48 @@ Kafka has no volume here, so `docker compose down` throws away every topic, sche
 | `org.chicago.cta.connect.stations` | Kafka Connect | JSON with embedded schema |
 | `org.chicago.cta.stations.table.v1` | Faust | JSON |
 | `TURNSTILE_SUMMARY` | KSQL | JSON |
+
+## Code layout
+
+```
+producers/
+  config.py             endpoints, topic names and paths (single source of truth)
+  factories.py          create_lines(), create_default_schedule()
+  connector.py          builds and registers the Kafka Connect connector
+  simulation.py         TimeSimulation: the clock that drives lines and weather
+  models/
+    producer.py         Producer base class (Avro producer + topic setup)
+    topic_manager.py    TopicManager: creates topics once, on demand
+    schema_loader.py    loads Avro schemas (parsed or plain dict)
+    naming.py           slugify() and arrivals_topic_for()
+    station.py, turnstile.py, turnstile_hardware.py, train.py, line.py, weather.py
+consumers/
+  config.py             endpoints and topic names
+  consumer.py           KafkaConsumer (async polling, offsets, error handling)
+  consumer_factory.py   create_consumer(topic, handler, ConsumerKind)
+  faust_stream.py       Connect envelope -> TransformedStation table
+  ksql.py               TURNSTILE and TURNSTILE_SUMMARY statements
+  server.py             Tornado app: check_prerequisites(), build_consumers()
+  models/
+    lines.py            picks the line of each message
+    line.py             routes a message to the handler of its topic
+    station.py, weather.py
+```
+
+Each folder is still run from its own directory (`cd producers && python simulation.py`), so imports are relative to it.
+
+## Code refactor notes
+
+A behaviour-preserving cleanup done after the project was finished.
+
+- **Single responsibility.** Topic creation left `Producer` and moved to `TopicManager`. Schema loading, topic naming, connector configuration, line assembly and consumer assembly each have their own function or module. Long methods such as `server.run_server` and `Line.process_message` were split.
+- **No more scattered constants.** Hosts, ports and topic names live in one `config.py` per package instead of being repeated as string literals.
+- **Dependency inversion.** `Producer` receives its `TopicManager` as a parameter (defaulting to a shared instance), so it can be replaced in tests.
+- **Factories.** `create_lines()` builds the lines from the stations CSV, `create_consumer()` hides the Avro versus JSON choice behind a `ConsumerKind`.
+- **Message routing.** `consumers/models/line.py` picks a handler per topic (`_select_handler`) instead of a chain of `if` blocks, and `Lines` keeps a color-to-line map instead of repeating branches.
+- **Types and docstrings.** Every function, method, class attribute and local variable is annotated, and public functions have PEP 257 docstrings with Args/Returns. `mypy` runs clean on `producers/`.
+- **Small fixes found along the way.** The two `Status` enums were renamed because the same name was used for the class attribute and the instance attribute. `datetime.utcnow()` became a timezone-aware `datetime.now(timezone.utc)`. The unused weekday enum and the dead code in `Line._advance_trains` were removed. One oddity was kept on purpose: `TurnstileHardware._riders_for` has an always-true condition (`dow >= 0 or dow < 5`), so every day uses the weekday average, as in the original code.
+- **Not changed.** Topic names, message formats, schemas and the way each script is started.
 
 ## What changed along the way
 
