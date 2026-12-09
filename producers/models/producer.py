@@ -1,91 +1,72 @@
-"""Producer base-class providing common utilites and functionality"""
+"""Producer base class providing common utilities and functionality."""
 
 import logging
 import time
+from typing import Optional
 
-
-from confluent_kafka import avro
-from confluent_kafka.admin import AdminClient, NewTopic
 from confluent_kafka.avro import AvroProducer
+from avro.schema import Schema
 
-logger = logging.getLogger(__name__)
+from config import (
+    BOOTSTRAP_SERVERS,
+    DEFAULT_PARTITIONS,
+    DEFAULT_REPLICAS,
+    SCHEMA_REGISTRY_URL,
+)
+from models.topic_manager import TopicManager, topic_manager
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class Producer:
-    """Defines and provides common functionality amongst Producers"""
-
-    # Tracks existing topics across all Producer instances
-    existing_topics = set([])
+    """Defines and provides common functionality amongst Producers."""
 
     def __init__(
         self,
-        topic_name,
-        key_schema,
-        value_schema=None,
-        num_partitions=1,
-        num_replicas=1,
-    ):
-        """Initializes a Producer object with basic settings"""
-        self.topic_name = topic_name
-        self.key_schema = key_schema
-        self.value_schema = value_schema
-        self.num_partitions = num_partitions
-        self.num_replicas = num_replicas
+        topic_name: str,
+        key_schema: Optional[Schema],
+        value_schema: Optional[Schema] = None,
+        num_partitions: int = DEFAULT_PARTITIONS,
+        num_replicas: int = DEFAULT_REPLICAS,
+        manager: TopicManager = topic_manager,
+    ) -> None:
+        """Initialize the producer and make sure its topic exists.
 
-        self.broker_properties = {
-            "bootstrap.servers": "PLAINTEXT://localhost:9092",
-            "schema.registry.url": "http://localhost:8081",
+        Args:
+            topic_name: Topic the producer writes to.
+            key_schema: Avro schema of the message key.
+            value_schema: Avro schema of the message value.
+            num_partitions: Partitions used if the topic has to be created.
+            num_replicas: Replicas used if the topic has to be created.
+            manager: Component that creates the topic.
+        """
+        self.topic_name: str = topic_name
+        self.key_schema: Optional[Schema] = key_schema
+        self.value_schema: Optional[Schema] = value_schema
+        self.num_partitions: int = num_partitions
+        self.num_replicas: int = num_replicas
+
+        self.broker_properties: dict[str, str] = {
+            "bootstrap.servers": BOOTSTRAP_SERVERS,
+            "schema.registry.url": SCHEMA_REGISTRY_URL,
         }
 
-        # If the topic does not already exist, try to create it
-        if self.topic_name not in Producer.existing_topics:
-            self.create_topic()
-            Producer.existing_topics.add(self.topic_name)
+        manager.ensure_topic(self.topic_name, self.num_partitions, self.num_replicas)
 
-        self.producer = AvroProducer(
+        self.producer: AvroProducer = AvroProducer(
             self.broker_properties,
             default_key_schema=self.key_schema,
             default_value_schema=self.value_schema,
         )
 
-    def create_topic(self):
-        """Creates the producer topic if it does not already exist"""
-
-        admin_client = AdminClient(
-            {"bootstrap.servers": self.broker_properties["bootstrap.servers"]}
-        )
-
-        topics_list = admin_client.list_topics(timeout=5).topics
-
-        if self.topic_name in topics_list:
-            logger.info(f"Topic already exists: {self.topic_name}")
-            return
-    
-        res = admin_client.create_topics(
-            [
-                NewTopic(
-                    self.topic_name,
-                    num_partitions=self.num_partitions,
-                    replication_factor=self.num_replicas,
-                )
-            ]
-        )
-
-        for topic, future in res.items():
-            try:
-                future.result()
-                logger.info(f"Topic created successfully: {topic}")
-            except Exception as e:
-                logger.error(f"Error occurred while creating topic {topic}: {e}")
-
-
-    def time_millis(self):
+    @staticmethod
+    def time_millis() -> int:
+        """Return the current time in milliseconds since the epoch."""
         return int(round(time.time() * 1000))
 
-    def close(self):
-        """Prepares the producer for exit by cleaning up the producer"""
-
+    def close(self) -> None:
+        """Flush pending messages before the producer exits."""
         try:
             self.producer.flush()
-        except Exception as e:
-            logger.error(f"Error occurred while sending remaining messages: {e}")
+        except Exception as error:
+            logger.error("Error occurred while sending remaining messages: %s", error)
