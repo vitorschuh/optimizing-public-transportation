@@ -1,20 +1,18 @@
-"""Defines trends calculations for stations"""
+"""Defines trends calculations for stations."""
 
 import logging
-from typing import Dict
+from typing import Optional
 
 import faust
 
-logger = logging.getLogger(__name__)
+from config import CONNECT_STATIONS_TOPIC, FAUST_BROKER, STATIONS_TABLE_TOPIC
 
-_FAUST_IO_TOPICS: Dict[str, str] = {
-    "input": "org.chicago.cta.connect.stations",
-    "output": "org.chicago.cta.stations.table.v1",
-}
+logger: logging.Logger = logging.getLogger(__name__)
 
 
-# Faust will ingest records from Kafka in this format
 class Station(faust.Record):
+    """Station row as written by Kafka Connect."""
+
     stop_id: int
     direction_id: str
     stop_name: str
@@ -28,23 +26,64 @@ class Station(faust.Record):
 
 
 class StationEnvelope(faust.Record):
+    """Kafka Connect JSON envelope: ``{"schema": ..., "payload": ...}``.
+
+    The ``schema`` field is ignored; only the payload is decoded.
+    """
+
     payload: Station
 
 
-# Faust will produce records to Kafka in this format
 class TransformedStation(faust.Record):
+    """Station reduced to the fields the web page needs."""
+
     station_id: int
     station_name: str
     order: int
-    line: str
+    line: Optional[str]
 
 
-app = faust.App("stations-stream", broker="kafka://localhost:9092", store="memory://")
-topic = app.topic(_FAUST_IO_TOPICS["input"], value_type=StationEnvelope)
-out_topic = app.topic(_FAUST_IO_TOPICS["output"], partitions=1)
+def resolve_line_color(station: Station) -> Optional[str]:
+    """Return the color of the line a station row belongs to.
 
-table = app.Table(
-    _FAUST_IO_TOPICS["output"],
+    Args:
+        station: Station row.
+
+    Returns:
+        ``"red"``, ``"blue"`` or ``"green"``, or ``None`` if the row has no line.
+    """
+    if station.red:
+        return "red"
+    if station.blue:
+        return "blue"
+    if station.green:
+        return "green"
+    return None
+
+
+def transform_station(station: Station) -> TransformedStation:
+    """Convert a Connect station row into the output record.
+
+    Args:
+        station: Station row.
+
+    Returns:
+        The transformed station.
+    """
+    return TransformedStation(
+        station_id=station.station_id,
+        station_name=station.station_name,
+        order=station.order,
+        line=resolve_line_color(station),
+    )
+
+
+app: faust.App = faust.App("stations-stream", broker=FAUST_BROKER, store="memory://")
+topic: faust.TopicT = app.topic(CONNECT_STATIONS_TOPIC, value_type=StationEnvelope)
+out_topic: faust.TopicT = app.topic(STATIONS_TABLE_TOPIC, partitions=1)
+
+table: faust.Table = app.Table(
+    STATIONS_TABLE_TOPIC,
     default=None,
     partitions=1,
     changelog_topic=out_topic,
@@ -52,26 +91,12 @@ table = app.Table(
 
 
 @app.agent(topic)
-async def station_event(stations):
+async def station_event(stations: faust.StreamT) -> None:
+    """Transform every station envelope and store it in the table."""
     async for envelope in stations:
-        station = envelope.payload
-        line_color = None
-        if station.red:
-            line_color = "red"
-        elif station.blue:
-            line_color = "blue"
-        elif station.green:
-            line_color = "green"
-
-        transformed_station = TransformedStation(
-            station_id=station.station_id,
-            station_name=station.station_name,
-            order=station.order,
-            line=line_color,
-        )
-
+        transformed_station: TransformedStation = transform_station(envelope.payload)
         table[transformed_station.station_id] = transformed_station
-        logger.info(f"Transformed Station: {transformed_station}")
+        logger.info("Transformed Station: %s", transformed_station)
 
 
 if __name__ == "__main__":

@@ -1,100 +1,123 @@
-"""Defines a Tornado Server that consumes Kafka Event data for display"""
+"""Defines a Tornado Server that consumes Kafka Event data for display."""
+
 import logging
 import logging.config
+import sys
 from pathlib import Path
+from typing import Any
 
 import tornado.ioloop
 import tornado.template
 import tornado.web
 
-
 # Import logging before models to ensure configuration is picked up
-logging.config.fileConfig(f"{Path(__file__).parents[0]}/logging.ini")
+logging.config.fileConfig(f"{Path(__file__).parent}/logging.ini")
 
+import topic_check  # noqa: E402
+from config import (  # noqa: E402
+    ARRIVALS_TOPIC_PATTERN,
+    SERVER_PORT,
+    STATIONS_TABLE_TOPIC,
+    TEMPLATES_DIR,
+    TURNSTILE_SUMMARY_TOPIC,
+    WEATHER_TOPIC,
+)
+from consumer import KafkaConsumer  # noqa: E402
+from consumer_factory import ConsumerKind, create_consumer  # noqa: E402
+from models import Lines, Weather  # noqa: E402
 
-from consumer import KafkaConsumer
-from models import Lines, Weather
-import topic_check
-
-
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class MainHandler(tornado.web.RequestHandler):
-    """Defines a web request handler class"""
+    """Renders the transit status page."""
 
-    template_dir = tornado.template.Loader(f"{Path(__file__).parents[0]}/templates")
-    template = template_dir.load("status.html")
+    template_dir: tornado.template.Loader = tornado.template.Loader(str(TEMPLATES_DIR))
+    template: tornado.template.Template = template_dir.load("status.html")
 
-    def initialize(self, weather, lines):
-        """Initializes the handler with required configuration"""
-        self.weather = weather
-        self.lines = lines
+    def initialize(self, weather: Weather, lines: Lines) -> None:
+        """Receive the models to render.
 
-    def get(self):
-        """Responds to get requests"""
-        logging.debug("rendering and writing handler template")
+        Args:
+            weather: Current weather model.
+            lines: All train lines.
+        """
+        self.weather: Weather = weather
+        self.lines: Lines = lines
+
+    def get(self) -> None:
+        """Respond to GET requests with the rendered status page."""
+        logger.debug("rendering and writing handler template")
         self.write(
             MainHandler.template.generate(weather=self.weather, lines=self.lines)
         )
 
 
-def run_server():
-    """Runs the Tornado Server and begins Kafka consumption"""
-    if topic_check.topic_exists("TURNSTILE_SUMMARY") is False:
-        logger.fatal(
-            "Ensure that the KSQL Command has run successfully before running the web server!"
-        )
-        exit(1)
-    if topic_check.topic_exists("org.chicago.cta.stations.table.v1") is False:
-        logger.fatal(
-            "Ensure that Faust Streaming is running successfully before running the web server!"
-        )
-        exit(1)
-
-    weather_model = Weather()
-    lines = Lines()
-
-    application = tornado.web.Application(
-        [(r"/", MainHandler, {"weather": weather_model, "lines": lines})]
-    )
-    application.listen(8888)
-
-    # Build kafka consumers
-    consumers = [
-        KafkaConsumer(
-            "org.chicago.cta.weather.v1",
-            weather_model.process_message,
-            offset_earliest=True,
+def check_prerequisites() -> None:
+    """Exit if KSQL or Faust have not produced their topics yet."""
+    required: list[tuple[str, str]] = [
+        (
+            TURNSTILE_SUMMARY_TOPIC,
+            "Ensure that the KSQL Command has run successfully before running the web server!",
         ),
-        KafkaConsumer(
-            "org.chicago.cta.stations.table.v1",
-            lines.process_message,
-            offset_earliest=True,
-            is_avro=False,
+        (
+            STATIONS_TABLE_TOPIC,
+            "Ensure that Faust Streaming is running successfully before running the web server!",
         ),
-        KafkaConsumer(
-            "^org.chicago.cta.station.arrivals.",
-            lines.process_message,
-            offset_earliest=True,
+    ]
+    for topic, message in required:
+        if not topic_check.topic_exists(topic):
+            logger.fatal(message)
+            sys.exit(1)
+
+
+def build_consumers(weather: Weather, lines: Lines) -> list[KafkaConsumer]:
+    """Create one consumer per topic shown on the page.
+
+    Args:
+        weather: Model updated by the weather topic.
+        lines: Model updated by the station, arrival and turnstile topics.
+
+    Returns:
+        The consumers, not yet running.
+    """
+    return [
+        create_consumer(WEATHER_TOPIC, weather.process_message, ConsumerKind.AVRO),
+        create_consumer(STATIONS_TABLE_TOPIC, lines.process_message, ConsumerKind.JSON),
+        create_consumer(
+            ARRIVALS_TOPIC_PATTERN, lines.process_message, ConsumerKind.AVRO
         ),
-        KafkaConsumer(
-            "TURNSTILE_SUMMARY",
-            lines.process_message,
-            offset_earliest=True,
-            is_avro=False,
+        create_consumer(
+            TURNSTILE_SUMMARY_TOPIC, lines.process_message, ConsumerKind.JSON
         ),
     ]
 
+
+def run_server() -> None:
+    """Run the Tornado server and begin Kafka consumption."""
+    check_prerequisites()
+
+    weather_model: Weather = Weather()
+    lines: Lines = Lines()
+
+    handler_args: dict[str, Any] = {"weather": weather_model, "lines": lines}
+    application: tornado.web.Application = tornado.web.Application(
+        [(r"/", MainHandler, handler_args)]
+    )
+    application.listen(SERVER_PORT)
+
+    consumers: list[KafkaConsumer] = build_consumers(weather_model, lines)
+
     try:
         logger.info(
-            "Open a web browser to http://localhost:8888 to see the Transit Status Page"
+            "Open a web browser to http://localhost:%s to see the Transit Status Page",
+            SERVER_PORT,
         )
+        loop: tornado.ioloop.IOLoop = tornado.ioloop.IOLoop.current()
         for consumer in consumers:
-            tornado.ioloop.IOLoop.current().spawn_callback(consumer.consume)
-
-        tornado.ioloop.IOLoop.current().start()
-    except KeyboardInterrupt as e:
+            loop.spawn_callback(consumer.consume)
+        loop.start()
+    except KeyboardInterrupt:
         logger.info("shutting down server")
         tornado.ioloop.IOLoop.current().stop()
         for consumer in consumers:
